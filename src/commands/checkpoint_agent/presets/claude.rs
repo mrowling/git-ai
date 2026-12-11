@@ -74,14 +74,22 @@ impl AgentPreset for ClaudePreset {
             agent_id: AgentId {
                 tool: "claude".to_string(),
                 id: session_id.clone(),
-                model: crate::streams::model_extraction::extract_model(
-                    Path::new(transcript_path),
-                    crate::streams::sweep::StreamFormat::ClaudeJsonl,
-                    None,
-                )
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "unknown".to_string()),
+                // Claude Code names the model in the hook payload. Prefer it: when the
+                // hook fires, the turn's assistant line may not be in the transcript yet.
+                model: parse::optional_str(&data, "model")
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        crate::streams::model_extraction::extract_model(
+                            Path::new(transcript_path),
+                            crate::streams::sweep::StreamFormat::ClaudeJsonl,
+                            None,
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                    .unwrap_or_else(|| "unknown".to_string()),
             },
             external_session_id: session_id.clone(),
             trace_id: trace_id.to_string(),

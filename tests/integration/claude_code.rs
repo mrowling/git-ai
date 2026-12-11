@@ -238,6 +238,51 @@ fn test_claude_e2e_prefers_latest_checkpoint_for_prompts() {
 }
 
 #[test]
+fn test_claude_e2e_uses_model_from_hook_input_when_transcript_lacks_it() {
+    use crate::repos::test_repo::TestRepo;
+
+    let repo = TestRepo::new();
+    let repo_root = repo.canonical_path();
+
+    let file_path = repo_root.join("main.rs");
+    fs::write(&file_path, "fn main() {}\n").unwrap();
+    repo.stage_all_and_commit("Initial commit").unwrap();
+
+    // Claude Code has not flushed the turn's assistant line yet, so the transcript
+    // holds no model record; the hook payload still names the model.
+    let transcript_path = repo_root.join("claude-session.jsonl");
+    fs::write(&transcript_path, "").unwrap();
+    let hook_input = json!({
+        "cwd": repo_root.to_string_lossy().to_string(),
+        "hook_event_name": "PostToolUse",
+        "transcript_path": transcript_path.to_string_lossy().to_string(),
+        "model": "claude-haiku-5-5",
+        "tool_name": "Edit",
+        "tool_input": {
+            "file_path": file_path.to_string_lossy().to_string()
+        }
+    })
+    .to_string();
+
+    fs::write(&file_path, "fn main() {}\n// ai line\n").unwrap();
+    repo.git_ai(&["checkpoint", "claude", "--hook-input", &hook_input])
+        .unwrap();
+
+    let commit = repo.stage_all_and_commit("Add AI line").unwrap();
+    let session_record = commit
+        .authorship_log
+        .metadata
+        .sessions
+        .values()
+        .next()
+        .expect("Session record should exist");
+    assert_eq!(
+        session_record.agent_id.model, "claude-haiku-5-5",
+        "Session record model should come from the hook input"
+    );
+}
+
+#[test]
 fn test_claude_code_thinking_raw_event_fidelity() {
     let fixture = fixture_path("claude-code-with-thinking.jsonl");
     let agent = ClaudeAgent::new();
